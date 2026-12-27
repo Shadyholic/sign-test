@@ -12,6 +12,8 @@
   body { font: 17px/1.5 -apple-system, system-ui, sans-serif; max-width: 32rem; margin: 0 auto; padding: 24px 20px; }
   h1 { font-size: 1.6rem; margin: 0 0 8px; }
   button { font: inherit; font-weight: 600; width: 100%; min-height: 50px; margin: 8px 0; border: 0; border-radius: 12px; background: #0066d6; color: #fff; }
+  button:disabled { opacity: .5; }
+  #result { font-size: 1.2rem; font-weight: 600; }
   code { overflow-wrap: anywhere; }
 </style>
 </head>
@@ -22,19 +24,54 @@
 <p id="result" role="status"></p>
 <script>
 // Recipient, amount in wei and network. CVWallet sets the fee and the paying wallet itself.
-const request = { to: "0x3535353535353535353535353535353535353535", value: "10000000000000000", chainId: 11155111 };
-const result = document.getElementById("result");
-document.getElementById("pay").onclick = async () => {
-  const files = [new File([JSON.stringify(request)], "Pay 0.01 test ETH.cvpay", { type: "application/x-cvpay" })];
+const payment = { to: "0x3535353535353535353535353535353535353535", value: "10000000000000000", chainId: 11155111 };
+const result = document.getElementById("result"), button = document.getElementById("pay");
+const wait = ms => new Promise(done => setTimeout(done, ms));
+
+// Waits for CVWallet's "signed". The sheet answers on this iPhone itself, over WebRTC, so no server is involved. A share
+// extension can't send WebRTC's usual reply first, so the page writes that reply itself; only the sheet knows the password.
+// The connection succeeding is the whole message. "Signed" is not "paid": a shop must still check the blockchain.
+async function signed(port, password, stopped) {
+  while (!stopped()) {
+    const connection = new RTCPeerConnection();
+    try {
+      connection.createDataChannel("signed");
+      const connected = new Promise(done => {
+        connection.oniceconnectionstatechange = () => {
+          if (["connected", "completed"].includes(connection.iceConnectionState)) done(true);
+          if (connection.iceConnectionState === "failed") done(false);
+        };
+      });
+      await connection.setLocalDescription(await connection.createOffer());
+      await connection.setRemoteDescription({ type: "answer", sdp: [
+        "v=0", "o=- 1 1 IN IP4 127.0.0.1", "s=-", "t=0 0", "a=ice-lite", "a=group:BUNDLE 0",
+        `m=application ${port} UDP/DTLS/SCTP webrtc-datachannel`, "c=IN IP4 127.0.0.1", "a=mid:0",
+        "a=ice-ufrag:cvwallet", `a=ice-pwd:${password}`, `a=fingerprint:sha-256 ${Array(32).fill("00").join(":")}`,
+        "a=setup:passive", "a=sctp-port:5000", `a=candidate:1 1 udp 2130706431 127.0.0.1 ${port} typ host`, "a=end-of-candidates", "",
+      ].join("\r\n") });
+      if (await Promise.race([connected, wait(8000)])) return true;
+    } catch { await wait(500); } finally { connection.close(); }
+  }
+  return false;
+}
+
+button.onclick = async () => {
+  const random = crypto.getRandomValues(new Uint8Array(18));
+  const port = 49152 + (random[16] * 256 + random[17]) % 16384;
+  const password = Array.from(random.slice(0, 16), byte => byte.toString(16).padStart(2, "0")).join("");
+  const files = [new File([JSON.stringify({ ...payment, port, password })], "Pay 0.01 test ETH.cvpay", { type: "application/x-cvpay" })];
   // Sharing needs https, or localhost in the simulator.
   if (!navigator.canShare?.({ files })) { result.textContent = "This browser can’t share here. Use Safari on iPhone, on an https page."; return; }
-  try {
-    await navigator.share({ files });
-    // iOS never tells a page what happened in the sheet.
-    result.textContent = "CVWallet was closed. This page can’t see whether you signed.";
-  } catch (error) {
-    result.textContent = error.name === "AbortError" ? "The menu was closed." : "The Share menu couldn’t open.";
-  }
+  button.disabled = true;
+  result.textContent = "Waiting for CVWallet…";
+  let stop = false;
+  const answer = signed(port, password, () => stop).then(yes => { if (yes) result.textContent = "✅ Signed. Test mode: no payment was sent."; return yes; });
+  let ending = "Not signed.";
+  try { await navigator.share({ files }); } catch (error) { ending = error.name === "AbortError" ? "The menu was closed." : "The Share menu couldn’t open."; }
+  const yes = await Promise.race([answer, wait(1500)]);
+  stop = true;
+  if (!yes) result.textContent = ending;
+  button.disabled = false;
 };
 </script>
 </body>
