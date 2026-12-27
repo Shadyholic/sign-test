@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page cannot load or send anything: only its own script and style run. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Sign test</title>
+<style>
+  body { font: 17px/1.5 -apple-system, system-ui, sans-serif; max-width: 32rem; margin: 0 auto; padding: 24px 20px; }
+  h1 { font-size: 1.6rem; margin: 0 0 8px; }
+  button { font: inherit; font-weight: 600; width: 100%; min-height: 50px; margin: 8px 0; border: 0; border-radius: 12px; background: #0066d6; color: #fff; }
+  code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1>Sign test</h1>
+<p>Asks CVWallet to sign 0.01 test ETH on the Sepolia test network, to<br><code>0x3535353535353535353535353535353535353535</code></p>
+<button id="pay">Pay with CVWallet</button>
+<p id="result" role="status"></p>
+<script>
+// Recipient, amount in wei and network. CVWallet sets the fee and the paying wallet itself.
+const request = { to: "0x3535353535353535353535353535353535353535", value: "10000000000000000", chainId: 11155111 };
+const result = document.getElementById("result");
+document.getElementById("pay").onclick = async () => {
+  const files = [new File([JSON.stringify(request)], "Pay 0.01 test ETH.cvpay", { type: "application/x-cvpay" })];
+  // Sharing needs https, or localhost in the simulator.
+  if (!navigator.canShare?.({ files })) { result.textContent = "This browser can’t share here. Use Safari on iPhone, on an https page."; return; }
+  try {
+    await navigator.share({ files });
+    // iOS never tells a page what happened in the sheet.
+    result.textContent = "CVWallet was closed. This page can’t see whether you signed.";
+  } catch (error) {
+    result.textContent = error.name === "AbortError" ? "The menu was closed." : "The Share menu couldn’t open.";
+  }
+};
+</script>
+</body>
+</html>
